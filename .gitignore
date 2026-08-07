@@ -1,0 +1,68 @@
+# ─── Données scrapées / générées (NE PAS publier : contiennent des noms de
+#     contacts recruteurs et des données personnelles de tiers) ───────────────
+*.xlsx
+*.xls
+cache_annonces_*.json
+annonces_vues.json
+annonces_vues.json.*
+_DERNIERE_MAJ.txt
+
+# Sauvegardes & journaux
+_backup_*
+*.bak
+*.bak_*
+*.log
+logs/
+
+# Fichiers temporaires / de test
+_test_*
+_rescrape*
+_similaires*
+_speed_test*
+_ref_base.json
+_recup_urls.json
+_urls_a_recuperer.json
+_new_offers.pkl
+
+# Documents d'appels d'offres / DCE (lourds, non code, potentiellement sensibles)
+DCE_des_Offres/
+*.zip
+*.pdf
+*.docx
+*.pptx
+
+# Projets tiers rangés par coïncidence dans ce dossier (leur propre .git/.venv/.env,
+# rien à voir avec le sourcing régie banque — ne jamais les suivre depuis ce repo).
+APPEL_OFFRES/
+APPEL_OFFRES_AFRIQUE/
+
+# Fichiers de mémoire / transcripts Claude Code (données de conversation, jamais
+# à publier, encore moins sur un dépôt qui a été public).
+c--Users-PAVILION-Downloads-A-explorer/
+
+# Sorties de debug / scratch (2026-08)
+tmp_*
+test_output*.txt
+test_classifier_output.txt
+
+# Cache du filtre de similarité (jugements Gemini + embeddings du profil)
+cache_gemini.json
+cache_gemini.json.tmp
+.cache_embeddings_ideal.pt
+_calibration.log
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# OS / éditeurs
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+
+# Configuration locale
+.env
