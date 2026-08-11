@@ -1,0 +1,61 @@
+name: Sourcing quotidien (missions régie banque)
+
+# IMPORTANT (mise en route) : le déclencheur automatique `schedule` est
+# VOLONTAIREMENT désactivé ci-dessous (commenté) tant que les secrets n'ont
+# pas été configurés sur CE dépôt (Settings → Secrets and variables →
+# Actions : GEMINI_API_KEY, GDRIVE_SA_KEY_JSON, GDRIVE_FOLDER_ID,
+# SMTP_SERVER, SMTP_PORT, SMTP_USER, SMTP_PASS, FROM_EMAIL, TUTOR_EMAILS,
+# CC_EMAILS). Sans ça, un cron actif échouerait chaque jour et enverrait des
+# mails d'échec inutiles. Une fois les secrets en place :
+#   1. Testez avec "Run workflow" (déclenchement manuel, actif dès
+#      maintenant) et vérifiez que ça se termine en vert.
+#   2. Décommentez les 2 lignes "schedule:" / "- cron:" ci-dessous pour
+#      activer l'exécution automatique quotidienne.
+# L'heure du cron est en UTC (pas de fuseau horaire dans `cron`) : 06:00 UTC
+# ≈ 07:00 heure Maroc/France en hiver, 08:00 en été.
+on:
+  # schedule:
+  #   - cron: "0 6 * * *"
+  workflow_dispatch: {}
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout du dépôt
+        uses: actions/checkout@v4
+
+      - name: Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Installer les dépendances Python
+        run: pip install -r requirements.txt
+
+      - name: Installer Chromium (Playwright, pour GEC-Zoho)
+        run: playwright install --with-deps chromium
+
+      - name: "Run complet (sync Drive + scrape + classification + mail)"
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GDRIVE_SA_KEY_JSON: ${{ secrets.GDRIVE_SA_KEY_JSON }}
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
+          TUTOR_EMAILS: ${{ secrets.TUTOR_EMAILS }}
+          CC_EMAILS: ${{ secrets.CC_EMAILS }}
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
+        run: python run_cloud.py
+
+      - name: Journaux en cas d'échec
+        if: failure()
+        run: echo "Le run a échoué — voir les logs de l'étape précédente pour le détail."
