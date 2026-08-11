@@ -17,9 +17,9 @@ $ErrorActionPreference = "Continue"
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 
-$dir     = "c:\Users\PAVILION\Downloads\A explorer\A explorer"
+$dir     = "c:\Users\lenovo\sourcing\sourcing-regie-banque"
 $logDir  = Join-Path $dir "logs"
-$py      = "C:\Users\PAVILION\AppData\Local\Programs\Python\Python313\python.exe"
+$py      = "C:\Python314\python.exe"
 $majFile = Join-Path $dir "_DERNIERE_MAJ.txt"
 
 if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
