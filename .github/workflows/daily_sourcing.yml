@@ -21,7 +21,14 @@ on:
 jobs:
   scrape:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # 90 min etait trop court pour un run a froid (aucun cache sur Drive) :
+    # le run du 2026-08-12 a ete tue par ce timeout apres avoir fini Maroc +
+    # France mais avant la fin de la similarite IA France, et AVANT tout
+    # renvoi vers Drive (run_cloud.py n'uploade qu'une fois tout termine) --
+    # ce qui aurait fait repartir le run suivant de zero, en boucle. Une fois
+    # les caches uploades par un run complet, les runs suivants seront bien
+    # plus rapides (annonces deja vues + deja jugees par Gemini reutilisees).
+    timeout-minutes: 180
 
     steps:
       - name: Checkout du dépôt
