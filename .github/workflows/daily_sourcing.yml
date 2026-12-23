@@ -14,8 +14,8 @@ name: Sourcing quotidien (missions régie banque)
 # L'heure du cron est en UTC (pas de fuseau horaire dans `cron`) : 06:00 UTC
 # ≈ 07:00 heure Maroc/France en hiver, 08:00 en été.
 on:
-  # schedule:
-  #   - cron: "0 6 * * *"
+  schedule:
+    - cron: "0 6 * * *"
   workflow_dispatch: {}
 
 jobs:
