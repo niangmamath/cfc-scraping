@@ -33,6 +33,11 @@ jobs:
           print("mot de passe longueur :", len(pw), "| sans espaces :", len(pw.replace(" ", "")),
                 "| espaces autour :", pw != pw.strip())
           h = srv.strip()
+          try:
+              s = smtplib.SMTP(h, 587, timeout=20); s.starttls(); s.login(u.strip(), pw.replace(" ", ""))
+              print("LOGIN mdp sans espaces : OK"); s.quit()
+          except Exception as e:
+              print("LOGIN mdp sans espaces : ECHEC ->", type(e).__name__, str(e)[:150])
           for p in (587, 465):
               etape = "connexion"
               try:
