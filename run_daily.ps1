@@ -58,9 +58,9 @@ function Send-ExcelNotification {
     $smtpPort   = if ($env:SMTP_PORT) { [int]$env:SMTP_PORT } else { 587 }
     $smtpUser   = $env:SMTP_USER
     $smtpPass   = $env:SMTP_PASS
-    $from       = if ($env:FROM_EMAIL) { $env:FROM_EMAIL } else { "rgueriatou@gmail.com" }
-    $to         = if ($env:TUTOR_EMAILS) { $env:TUTOR_EMAILS } else { "Amina.chevalier@cfconsulting.ma,abderrahmane.elbaghdadi@cfconsulting.ma,rgueriatou@gmail.com" }
-    $cc         = if ($env:CC_EMAILS) { $env:CC_EMAILS } else { "rgueriatou@gmail.com" }
+    $from       = $env:FROM_EMAIL
+    $to         = $env:TUTOR_EMAILS
+    $cc         = $env:CC_EMAILS
 
     if (-not ($smtpServer -and $smtpUser -and $smtpPass -and $from -and $to)) {
         Log "Envoi mail ignoré : variables SMTP manquantes (SMTP_SERVER, SMTP_USER, SMTP_PASS, FROM_EMAIL, TUTOR_EMAILS)."
