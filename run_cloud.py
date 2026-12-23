@@ -19,8 +19,11 @@ Séquence :
   3. Renvoie l'état mis à jour vers Google Drive.
   4. Envoie le mail de notification (repli Python de run_daily.ps1).
 """
+import datetime as dt
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -41,12 +44,41 @@ FICHIERS_CACHE = [
     "cache_gemini.json",
     "cache_annonces_maroc.json",
     "cache_annonces_france.json",
+    "etat_cloud.json",
 ]
 
-# Temps max laissé au pipeline. Le job GitHub est tué à 180 min
-# (timeout-minutes) : on garde ~20 min pour le setup (~3 min), le renvoi
-# Drive et le mail.
-BUDGET_MIN = int(os.environ.get("PIPELINE_BUDGET_MIN", "155"))
+# Temps max laissé à la collecte. Le job GitHub est tué à 180 min
+# (timeout-minutes) : on garde ~30 min pour le setup (~3 min), le
+# reclassement de secours (RECLASS_MIN), le renvoi Drive et le mail.
+BUDGET_MIN = int(os.environ.get("PIPELINE_BUDGET_MIN", "145"))
+RECLASS_MIN = int(os.environ.get("RECLASS_BUDGET_MIN", "15"))
+
+# UN SEUL pays collecté par run (2026-12 : LinkedIn bride fort, Maroc seul
+# ~2 h, les deux pays ~4-5 h, impossible dans un job de 3 h). L'autre pays est
+# repris de son cache par le pipeline, donc l'Excel contient toujours les deux.
+# On collecte le pays dont la dernière collecte réussie est la plus ancienne
+# (etat_cloud.json, synchronisé sur Drive). À égalité / sans état : ordre de
+# la liste — France d'abord, le Maroc ayant été collecté le 2026-12-23.
+ETAT = "etat_cloud.json"
+PAYS_ORDRE = ["france", "maroc"]
+
+
+def lire_etat():
+    try:
+        with open(ETAT, encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def choisir_pays(etat):
+    return min(PAYS_ORDRE, key=lambda cc: etat.get(cc, ""))
+
+
+def noter_collecte(etat, cc):
+    etat[cc] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    with open(ETAT, "w", encoding="utf-8") as f:
+        json.dump(etat, f, indent=1)
 
 
 def synchroniser_avant():
@@ -67,7 +99,7 @@ def synchroniser_avant():
                   f"sans (cache régénérable, pas de perte de travail humain).")
 
 
-def lancer_pipeline(budget_s):
+def lancer_pipeline(args, budget_s):
     """Lance le pipeline en affichant sa sortie EN DIRECT (avant : tout était
     capturé et n'apparaissait qu'à la fin, donc perdu si GitHub tuait le job
     au timeout — cas du 2026-12-23, 3 h sans une ligne de log).
@@ -76,7 +108,7 @@ def lancer_pipeline(budget_s):
     Renvoie (sortie, code_retour, interrompu)."""
     env = dict(os.environ, PYTHONUNBUFFERED="1")
     proc = subprocess.Popen(
-        [sys.executable, "-u", "linkedin_sourcing_regie.py", "both"],
+        [sys.executable, "-u", "linkedin_sourcing_regie.py", *args],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace", env=env,
     )
@@ -144,44 +176,70 @@ def main():
             f"localement ni sur Drive.")
         sys.exit(1)
 
-    print(f"\n=== Lancement du pipeline (budget {BUDGET_MIN} min) ===", flush=True)
-    sortie, exit_code, interrompu = lancer_pipeline(BUDGET_MIN * 60)
+    etat = lire_etat()
+    pays = choisir_pays(etat)
+    # Copie de l'Excel téléchargé : si la collecte est coupée en plein
+    # wb.save(), le fichier peut être corrompu et update_excel le recréerait
+    # alors DE ZÉRO (onglets de base + remplissages manuels perdus).
+    sauvegarde = XLSX + ".avant_run"
+    shutil.copyfile(XLSX, sauvegarde)
 
-    if interrompu:
-        # L'Excel a pu être coupé en plein wb.save() : on ne le renvoie que
-        # s'il se relit correctement, sinon Drive garde la version d'avant.
-        fichiers = FICHIERS_CACHE + ([XLSX] if excel_lisible(XLSX) else [])
+    print(f"\n=== Collecte {pays.upper()} (l'autre pays est repris du cache) "
+          f"— budget {BUDGET_MIN} min ===  [état : {etat or 'aucun'}]")
+    sortie, exit_code, interrompu = lancer_pipeline([pays], BUDGET_MIN * 60)
+    collecte_ok = exit_code == 0 and not interrompu
+
+    if collecte_ok:
+        noter_collecte(etat, pays)
+        bilan = f"Collecte {pays.upper()} complète."
     else:
-        fichiers = [XLSX] + FICHIERS_CACHE
+        # L'Excel n'est écrit qu'à la toute fin du pipeline : sans ce
+        # reclassement, une collecte coupée ne laisserait AUCUNE trace dans
+        # l'Excel. On repart de la copie saine et on reclasse hors ligne à
+        # partir des caches (dont celui du pays, s'il a été sauvé en route).
+        raison = (f"interrompue après {BUDGET_MIN} min" if interrompu
+                  else f"en échec (exit={exit_code})")
+        print(f"\n=== Collecte {pays.upper()} {raison} : reclassement hors "
+              f"ligne depuis les caches pour écrire quand même l'Excel ===")
+        shutil.copyfile(sauvegarde, XLSX)
+        sortie_r, code_r, interrompu_r = lancer_pipeline(
+            ["reclass", "both"], RECLASS_MIN * 60)
+        sortie += sortie_r
+        if code_r != 0 or interrompu_r:
+            print("  ! Reclassement en échec : on renvoie l'Excel d'origine.")
+            shutil.copyfile(sauvegarde, XLSX)
+            bilan = (f"Collecte {pays.upper()} {raison}, et reclassement de "
+                     f"secours en échec : Excel INCHANGÉ.")
+        else:
+            bilan = (f"Collecte {pays.upper()} {raison} : Excel mis à jour "
+                     f"depuis les caches. Le prochain run recollectera "
+                     f"{pays.upper()}.")
+
+    # Ne jamais renvoyer un Excel illisible : Drive garderait sinon un
+    # fichier cassé à la place du fichier de travail.
+    fichiers = FICHIERS_CACHE + ([XLSX] if excel_lisible(XLSX) else [])
     echecs_upload = synchroniser_apres(fichiers)
 
     matches = re.findall(r"===>[^\n]*", sortie)
-    if interrompu:
-        resume = (f"Run INTERROMPU après {BUDGET_MIN} min (limite de temps). "
-                  f"Les caches ont été renvoyés sur Drive : le prochain run "
-                  f"reprendra là où celui-ci s'est arrêté au lieu de repartir "
-                  f"de zéro."
-                  + ("" if XLSX in fichiers else
-                     "\nL'Excel n'a PAS été renvoyé (illisible après la "
-                     "coupure) : Drive garde la version précédente."))
-    else:
-        resume = matches[-1].strip() if matches else (
-            "Scraping OK (voir les logs GitHub Actions)." if exit_code == 0
-            else f"ÉCHEC du scraping (exit={exit_code}) — voir les logs GitHub Actions.")
-    if interrompu and not echecs_upload:
-        statut = "interrompue (temps dépassé)"
-    elif echecs_upload:
+    resume = bilan + ("\n" + matches[-1].strip() if matches else "")
+    if XLSX not in fichiers:
+        resume += ("\nL'Excel n'a PAS été renvoyé (illisible) : Drive garde "
+                   "la version précédente.")
+    if echecs_upload:
         resume += (f"\n\nATTENTION : échec de synchronisation Drive pour "
                     f"{', '.join(echecs_upload)} — leur contenu local a été "
                     f"mis à jour mais PAS renvoyé vers Drive.")
         statut = "échouée (sync Drive)"
+    elif collecte_ok:
+        statut = "réussie"
     else:
-        statut = "réussie" if exit_code == 0 else "échouée"
+        statut = "partielle (collecte incomplète)"
 
     print("\n=== Envoi du mail ===")
-    send_mail.envoyer_notification(XLSX, statut, resume)
+    mail_ok = send_mail.envoyer_notification(XLSX, statut, resume)
 
-    sys.exit(1 if (interrompu or echecs_upload) else exit_code)
+    sys.exit(0 if (collecte_ok and not echecs_upload and mail_ok is not False)
+             else 1)
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ def envoyer_notification(xlsx_path, statut, resume=""):
     if not (smtp_server and smtp_user and smtp_pass and from_email and to_emails):
         print("  [mail] Envoi ignoré : variables SMTP manquantes "
               "(SMTP_SERVER, SMTP_USER, SMTP_PASS, FROM_EMAIL, TUTOR_EMAILS).")
-        return
+        return False
 
     to_list = [e.strip() for e in to_emails.replace(";", ",").split(",") if e.strip()]
     cc_list = [e.strip() for e in cc_emails.replace(";", ",").split(",") if e.strip()]
@@ -57,13 +57,24 @@ def envoyer_notification(xlsx_path, statut, resume=""):
 
     destinataires = to_list + cc_list
     try:
-        with smtplib.SMTP(smtp_server, smtp_port) as server:
-            server.starttls()
+        # Port 465 = SSL implicite (SMTP_SSL) ; 587/25 = STARTTLS. Ouvrir une
+        # connexion SMTP simple sur le 465 fait fermer la connexion par le
+        # serveur -> « Connection unexpectedly closed » (erreur de tous les
+        # runs cloud jusqu'au 2026-12-23).
+        if smtp_port == 465:
+            server = smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=60)
+        else:
+            server = smtplib.SMTP(smtp_server, smtp_port, timeout=60)
+        with server:
+            if smtp_port != 465:
+                server.starttls()
             server.login(smtp_user, smtp_pass)
             server.sendmail(from_email, destinataires, msg.as_string())
         log = f"  [mail] Envoyé à {', '.join(to_list)}"
         if cc_list:
             log += f" avec CC {', '.join(cc_list)}"
         print(log)
+        return True
     except Exception as e:
         print(f"  [mail] ERREUR envoi : {e}")
+        return False
