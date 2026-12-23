@@ -15,6 +15,35 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - name: Diagnostic SMTP (sans afficher les secrets)
+        env:
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+        run: |
+          python - <<'PY'
+          import os, smtplib, socket
+          srv = os.environ["SMTP_SERVER"]; port = os.environ["SMTP_PORT"]
+          u = os.environ["SMTP_USER"]; pw = os.environ["SMTP_PASS"]
+          print("serveur = smtp.gmail.com :", srv.strip() == "smtp.gmail.com",
+                "| longueur", len(srv), "| espaces/retours :", srv != srv.strip())
+          print("port numerique :", port.strip().isdigit(), "| espaces :", port != port.strip())
+          print("user contient @ :", "@" in u, "| espaces :", u != u.strip())
+          print("mot de passe longueur :", len(pw), "| sans espaces :", len(pw.replace(" ", "")),
+                "| espaces autour :", pw != pw.strip())
+          h = srv.strip()
+          for p in (587, 465):
+              etape = "connexion"
+              try:
+                  s = smtplib.SMTP_SSL(h, p, timeout=20) if p == 465 else smtplib.SMTP(h, p, timeout=20)
+                  if p == 587:
+                      etape = "starttls"; s.starttls()
+                  etape = "login"; s.login(u.strip(), pw.strip())
+                  print("PORT", p, ": login OK"); s.quit()
+              except Exception as e:
+                  print("PORT", p, ": ECHEC a l'etape", etape, "->", type(e).__name__, str(e)[:150])
+          PY
       - name: Envoi d'un mail de test avec send_mail.py
         env:
           SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
