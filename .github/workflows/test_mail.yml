@@ -1,0 +1,36 @@
+name: Test mail (secrets SMTP)
+
+# Vérifie en quelques secondes que les secrets SMTP du dépôt permettent
+# d'envoyer un mail, sans scraping ni Drive. Le mail part UNIQUEMENT vers
+# l'adresse SMTP_USER (pas aux tuteurs).
+on:
+  workflow_dispatch: {}
+
+jobs:
+  mail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Envoi d'un mail de test avec send_mail.py
+        env:
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
+          TUTOR_EMAILS: ${{ secrets.SMTP_USER }}
+          CC_EMAILS: ""
+          PYTHONUTF8: "1"
+        run: |
+          python - <<'PY'
+          import os, sys, send_mail
+          print("Port SMTP utilisé :", os.environ.get("SMTP_PORT") or "(vide -> 587)")
+          ok = send_mail.envoyer_notification(
+              None, "TEST des secrets GitHub",
+              "Mail de test envoyé depuis GitHub Actions avec les secrets SMTP du dépôt. Aucune action requise.")
+          sys.exit(0 if ok else 1)
+          PY
