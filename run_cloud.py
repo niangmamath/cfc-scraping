@@ -23,6 +23,12 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
+
+# Sortie ligne par ligne : sous GitHub Actions stdout est un pipe (donc
+# bufferise par blocs) et les messages n'apparaitraient qu'a la fin.
+sys.stdout.reconfigure(line_buffering=True)
 
 import drive_sync as DRIVE
 import send_mail
@@ -36,6 +42,11 @@ FICHIERS_CACHE = [
     "cache_annonces_maroc.json",
     "cache_annonces_france.json",
 ]
+
+# Temps max laissé au pipeline. Le job GitHub est tué à 180 min
+# (timeout-minutes) : on garde ~20 min pour le setup (~3 min), le renvoi
+# Drive et le mail.
+BUDGET_MIN = int(os.environ.get("PIPELINE_BUDGET_MIN", "155"))
 
 
 def synchroniser_avant():
@@ -56,12 +67,63 @@ def synchroniser_avant():
                   f"sans (cache régénérable, pas de perte de travail humain).")
 
 
-def synchroniser_apres():
+def lancer_pipeline(budget_s):
+    """Lance le pipeline en affichant sa sortie EN DIRECT (avant : tout était
+    capturé et n'apparaissait qu'à la fin, donc perdu si GitHub tuait le job
+    au timeout — cas du 2026-12-23, 3 h sans une ligne de log).
+    Au-delà de budget_s, le pipeline est arrêté proprement pour laisser le
+    temps de renvoyer les caches vers Drive avant le timeout du job.
+    Renvoie (sortie, code_retour, interrompu)."""
+    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    proc = subprocess.Popen(
+        [sys.executable, "-u", "linkedin_sourcing_regie.py", "both"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", env=env,
+    )
+    lignes = []
+
+    def lire():
+        for ligne in proc.stdout:
+            lignes.append(ligne)
+            print(ligne, end="", flush=True)
+
+    lecteur = threading.Thread(target=lire, daemon=True)
+    lecteur.start()
+    debut = time.monotonic()
+    interrompu = False
+    try:
+        proc.wait(timeout=budget_s)
+    except subprocess.TimeoutExpired:
+        interrompu = True
+        duree = (time.monotonic() - debut) / 60
+        print(f"\n!!! Budget de {duree:.0f} min atteint : arrêt du pipeline "
+              f"pour sauvegarder les caches avant le timeout du job.", flush=True)
+        proc.terminate()
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    lecteur.join(timeout=10)
+    return "".join(lignes), proc.returncode, interrompu
+
+
+def excel_lisible(chemin):
+    try:
+        import openpyxl
+        openpyxl.load_workbook(chemin, read_only=True).close()
+        return True
+    except Exception as e:
+        print(f"  [excel] {chemin} illisible après l'arrêt ({e}) — non renvoyé.")
+        return False
+
+
+def synchroniser_apres(fichiers):
     """Renvoie l'état vers Drive. Renvoie la liste des fichiers dont l'envoi
     a échoué (jamais avalé en silence — reflété dans le mail final)."""
-    print("\n=== Synchronisation Drive (après le run) ===")
+    print("\n=== Synchronisation Drive (après le run) ===", flush=True)
     echecs = []
-    for nom in [XLSX] + FICHIERS_CACHE:
+    for nom in fichiers:
         try:
             DRIVE.upload(nom, nom)
         except Exception as e:
@@ -82,22 +144,33 @@ def main():
             f"localement ni sur Drive.")
         sys.exit(1)
 
-    print("\n=== Lancement du pipeline ===")
-    result = subprocess.run(
-        [sys.executable, "linkedin_sourcing_regie.py", "both"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-    )
-    sortie = (result.stdout or "") + (result.stderr or "")
-    print(sortie)
-    exit_code = result.returncode
+    print(f"\n=== Lancement du pipeline (budget {BUDGET_MIN} min) ===", flush=True)
+    sortie, exit_code, interrompu = lancer_pipeline(BUDGET_MIN * 60)
 
-    echecs_upload = synchroniser_apres()
+    if interrompu:
+        # L'Excel a pu être coupé en plein wb.save() : on ne le renvoie que
+        # s'il se relit correctement, sinon Drive garde la version d'avant.
+        fichiers = FICHIERS_CACHE + ([XLSX] if excel_lisible(XLSX) else [])
+    else:
+        fichiers = [XLSX] + FICHIERS_CACHE
+    echecs_upload = synchroniser_apres(fichiers)
 
     matches = re.findall(r"===>[^\n]*", sortie)
-    resume = matches[-1].strip() if matches else (
-        "Scraping OK (voir les logs GitHub Actions)." if exit_code == 0
-        else f"ÉCHEC du scraping (exit={exit_code}) — voir les logs GitHub Actions.")
-    if echecs_upload:
+    if interrompu:
+        resume = (f"Run INTERROMPU après {BUDGET_MIN} min (limite de temps). "
+                  f"Les caches ont été renvoyés sur Drive : le prochain run "
+                  f"reprendra là où celui-ci s'est arrêté au lieu de repartir "
+                  f"de zéro."
+                  + ("" if XLSX in fichiers else
+                     "\nL'Excel n'a PAS été renvoyé (illisible après la "
+                     "coupure) : Drive garde la version précédente."))
+    else:
+        resume = matches[-1].strip() if matches else (
+            "Scraping OK (voir les logs GitHub Actions)." if exit_code == 0
+            else f"ÉCHEC du scraping (exit={exit_code}) — voir les logs GitHub Actions.")
+    if interrompu and not echecs_upload:
+        statut = "interrompue (temps dépassé)"
+    elif echecs_upload:
         resume += (f"\n\nATTENTION : échec de synchronisation Drive pour "
                     f"{', '.join(echecs_upload)} — leur contenu local a été "
                     f"mis à jour mais PAS renvoyé vers Drive.")
@@ -108,7 +181,7 @@ def main():
     print("\n=== Envoi du mail ===")
     send_mail.envoyer_notification(XLSX, statut, resume)
 
-    sys.exit(exit_code if not echecs_upload else 1)
+    sys.exit(1 if (interrompu or echecs_upload) else exit_code)
 
 
 if __name__ == "__main__":
