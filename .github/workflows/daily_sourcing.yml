@@ -11,11 +11,11 @@ name: Sourcing quotidien (missions régie banque)
 #      maintenant) et vérifiez que ça se termine en vert.
 #   2. Décommentez les 2 lignes "schedule:" / "- cron:" ci-dessous pour
 #      activer l'exécution automatique quotidienne.
-# L'heure du cron est en UTC (pas de fuseau horaire dans `cron`) : 06:00 UTC
+# L'heure du cron est en UTC (pas de fuseau horaire dans `cron`) : 05:17 UTC (minute non ronde : GitHub saute ou retarde souvent les crons à l'heure pile)
 # ≈ 07:00 heure Maroc/France en hiver, 08:00 en été.
 on:
   schedule:
-    - cron: "0 6 * * *"
+    - cron: "17 5 * * *"
   workflow_dispatch: {}
 
 jobs:
