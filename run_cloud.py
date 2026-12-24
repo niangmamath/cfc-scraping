@@ -47,18 +47,23 @@ FICHIERS_CACHE = [
     "etat_cloud.json",
 ]
 
-# Temps max laissé à la collecte. Le job GitHub est tué à 180 min
-# (timeout-minutes) : on garde ~30 min pour le setup (~3 min), le
-# reclassement de secours (RECLASS_MIN), le renvoi Drive et le mail.
-BUDGET_MIN = int(os.environ.get("PIPELINE_BUDGET_MIN", "145"))
+# Temps max laissé à la collecte. Le job GitHub est tué à 350 min
+# (timeout-minutes, max 360 sur les runners GitHub) : on garde ~50 min pour
+# le setup (~3 min), le reclassement de secours (RECLASS_MIN), le renvoi
+# Drive et le mail. 2026-12-23 : la collecte France seule dépasse 145 min
+# (recherche 35 min + passe fraîcheur 58 min + similaires 15 min + ~1 500
+# fiches détaillées), d'où ce budget.
+BUDGET_MIN = int(os.environ.get("PIPELINE_BUDGET_MIN", "300"))
 RECLASS_MIN = int(os.environ.get("RECLASS_BUDGET_MIN", "15"))
 
 # UN SEUL pays collecté par run (2026-12 : LinkedIn bride fort, Maroc seul
 # ~2 h, les deux pays ~4-5 h, impossible dans un job de 3 h). L'autre pays est
 # repris de son cache par le pipeline, donc l'Excel contient toujours les deux.
-# On collecte le pays dont la dernière collecte réussie est la plus ancienne
-# (etat_cloud.json, synchronisé sur Drive). À égalité / sans état : ordre de
-# la liste — France d'abord, le Maroc ayant été collecté le 2026-12-23.
+# Alternance stricte sur la dernière TENTATIVE (etat_cloud.json, synchronisé
+# sur Drive) : un pays dont la collecte est coupée ne bloque pas l'autre (sur
+# la dernière réussite, la France coupée aurait été rechoisie chaque jour et
+# le Maroc jamais recollecté). À égalité / sans état : ordre de la liste —
+# France d'abord, le Maroc ayant été collecté le 2026-12-23.
 ETAT = "etat_cloud.json"
 PAYS_ORDRE = ["france", "maroc"]
 
@@ -72,11 +77,12 @@ def lire_etat():
 
 
 def choisir_pays(etat):
-    return min(PAYS_ORDRE, key=lambda cc: etat.get(cc, ""))
+    return min(PAYS_ORDRE, key=lambda cc: etat.get("tentative_" + cc, ""))
 
 
-def noter_collecte(etat, cc):
-    etat[cc] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+def noter(etat, cle):
+    """cle = 'tentative_<pays>' (au lancement) ou '<pays>' (collecte réussie)."""
+    etat[cle] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     with open(ETAT, "w", encoding="utf-8") as f:
         json.dump(etat, f, indent=1)
 
@@ -178,6 +184,7 @@ def main():
 
     etat = lire_etat()
     pays = choisir_pays(etat)
+    noter(etat, "tentative_" + pays)
     # Copie de l'Excel téléchargé : si la collecte est coupée en plein
     # wb.save(), le fichier peut être corrompu et update_excel le recréerait
     # alors DE ZÉRO (onglets de base + remplissages manuels perdus).
@@ -190,7 +197,7 @@ def main():
     collecte_ok = exit_code == 0 and not interrompu
 
     if collecte_ok:
-        noter_collecte(etat, pays)
+        noter(etat, pays)
         bilan = f"Collecte {pays.upper()} complète."
     else:
         # L'Excel n'est écrit qu'à la toute fin du pipeline : sans ce
@@ -212,8 +219,8 @@ def main():
                      f"secours en échec : Excel INCHANGÉ.")
         else:
             bilan = (f"Collecte {pays.upper()} {raison} : Excel mis à jour "
-                     f"depuis les caches. Le prochain run recollectera "
-                     f"{pays.upper()}.")
+                     f"depuis les caches. {pays.upper()} sera recollecté au "
+                     f"prochain tour de l'alternance.")
 
     # Ne jamais renvoyer un Excel illisible : Drive garderait sinon un
     # fichier cassé à la place du fichier de travail.

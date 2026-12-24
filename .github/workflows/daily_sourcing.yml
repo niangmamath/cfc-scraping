@@ -28,7 +28,7 @@ jobs:
     # ce qui aurait fait repartir le run suivant de zero, en boucle. Une fois
     # les caches uploades par un run complet, les runs suivants seront bien
     # plus rapides (annonces deja vues + deja jugees par Gemini reutilisees).
-    timeout-minutes: 180
+    timeout-minutes: 350
 
     steps:
       - name: Checkout du dépôt
